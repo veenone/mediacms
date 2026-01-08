@@ -96,7 +96,21 @@ docker compose exec mediacms python manage.py createsuperuser
 
 ## Login
 
-The login page at `/accounts/login/` includes a "Login with Keycloak" option that redirects to your Keycloak server for authentication.
+The login page at `/accounts/login/` shows a dropdown with:
+- **Login with Email/Username** - Internal database authentication
+- **Login with Keycloak** - OIDC authentication via Keycloak
+
+### First-time Setup
+
+After starting the containers, add the login options:
+
+```bash
+docker compose exec mediacms python manage.py shell -c "
+from identity_providers.models import LoginOption
+LoginOption.objects.get_or_create(title='Login with Email/Username', defaults={'url': '/accounts/login_system', 'ordering': 0, 'active': True})
+LoginOption.objects.get_or_create(title='Login with Keycloak', defaults={'url': '/accounts/oidc/keycloak/login/', 'ordering': 1, 'active': True})
+"
+```
 
 ## License
 
