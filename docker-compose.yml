@@ -1,0 +1,129 @@
+services:
+  # PostgreSQL for MediaCMS
+  mediacms-db:
+    image: postgres:15-alpine
+    container_name: mediacms-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mediacms
+      POSTGRES_PASSWORD: ${MEDIACMS_DB_PASSWORD:-mediacms_secret}
+      POSTGRES_DB: mediacms
+    volumes:
+      - mediacms_postgres_data:/var/lib/postgresql/data
+    networks:
+      - mediacms-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mediacms"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis for MediaCMS
+  redis:
+    image: redis:7-alpine
+    container_name: mediacms-redis
+    restart: unless-stopped
+    networks:
+      - mediacms-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # MediaCMS Web Application
+  mediacms:
+    image: mediacms/mediacms:latest
+    container_name: mediacms
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    entrypoint: ["/entrypoint-wrapper.sh"]
+    command: ["./deploy/docker/start.sh"]
+    environment:
+      POSTGRES_HOST: mediacms-db
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: mediacms
+      POSTGRES_USER: mediacms
+      POSTGRES_PASSWORD: ${MEDIACMS_DB_PASSWORD:-mediacms_secret}
+      REDIS_LOCATION: redis://redis:6379/1
+      # OpenID Connect Configuration
+      KEYCLOAK_URL: ${KEYCLOAK_URL:-http://localhost:8080}
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM:-mediacms}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-mediacms}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+    volumes:
+      - mediacms_media:/home/mediacms.io/mediacms/media_files
+      - mediacms_static:/home/mediacms.io/mediacms/static
+      - mediacms_logs:/home/mediacms.io/mediacms/logs
+      - ./entrypoint-wrapper.sh:/entrypoint-wrapper.sh:ro
+    depends_on:
+      mediacms-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - mediacms-network
+
+  # MediaCMS Celery Worker
+  mediacms-worker:
+    image: mediacms/mediacms:latest
+    container_name: mediacms-worker
+    restart: unless-stopped
+    entrypoint: ["/entrypoint-wrapper.sh"]
+    command: ["celery", "-A", "cms", "worker", "-l", "info", "--concurrency=2"]
+    environment:
+      POSTGRES_HOST: mediacms-db
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: mediacms
+      POSTGRES_USER: mediacms
+      POSTGRES_PASSWORD: ${MEDIACMS_DB_PASSWORD:-mediacms_secret}
+      REDIS_LOCATION: redis://redis:6379/1
+      KEYCLOAK_URL: ${KEYCLOAK_URL:-http://localhost:8080}
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM:-mediacms}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-mediacms}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+    volumes:
+      - mediacms_media:/home/mediacms.io/mediacms/media_files
+      - mediacms_logs:/home/mediacms.io/mediacms/logs
+      - ./entrypoint-wrapper.sh:/entrypoint-wrapper.sh:ro
+    depends_on:
+      - mediacms
+    networks:
+      - mediacms-network
+
+  # MediaCMS Celery Beat (Scheduler)
+  mediacms-beat:
+    image: mediacms/mediacms:latest
+    container_name: mediacms-beat
+    restart: unless-stopped
+    entrypoint: ["/entrypoint-wrapper.sh"]
+    command: ["celery", "-A", "cms", "beat", "-l", "info"]
+    environment:
+      POSTGRES_HOST: mediacms-db
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: mediacms
+      POSTGRES_USER: mediacms
+      POSTGRES_PASSWORD: ${MEDIACMS_DB_PASSWORD:-mediacms_secret}
+      REDIS_LOCATION: redis://redis:6379/1
+      KEYCLOAK_URL: ${KEYCLOAK_URL:-http://localhost:8080}
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM:-mediacms}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-mediacms}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+    volumes:
+      - ./entrypoint-wrapper.sh:/entrypoint-wrapper.sh:ro
+    depends_on:
+      - mediacms
+    networks:
+      - mediacms-network
+
+volumes:
+  mediacms_postgres_data:
+  mediacms_media:
+  mediacms_static:
+  mediacms_logs:
+
+networks:
+  mediacms-network:
+    driver: bridge
